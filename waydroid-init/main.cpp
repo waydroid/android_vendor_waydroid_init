@@ -41,6 +41,20 @@ inline static void startService(const string &service) {
     base::SetProperty("ctl.start", service);
 }
 
+// Every IAllocator 4.0 service declares the same interface, so a lazy start
+// picks the first one init parsed. Start the one matching the mapper instead.
+static void startGralloc(const string &grallocImpl) {
+    stopService("vendor.gralloc-2-0");
+
+    if (grallocImpl == "minigbm") {
+        startService("vendor.graphics.allocator-4-0");
+    } else if (grallocImpl.starts_with("minigbm_")) {
+        startService("vendor.graphics.allocator-4-0-" + grallocImpl.substr(8));
+    } else {
+        startService("vendor.graphics.allocator-4-0-" + grallocImpl);
+    }
+}
+
 int main(int argc, char **argv) {
     bool             overrideProps = base::GetBoolProperty("ro.waydroid.override_props", true);
     WaydroidSettings settings      = WaydroidSettings(WAYDROID_SETTINGS_FILE, overrideProps);
@@ -53,6 +67,11 @@ int main(int argc, char **argv) {
     // stack through vendor blobs (marked by the presence of /vendor_extra)
     if (filesystem::exists("/vendor_extra")) {
         Log::info("Halium vendor (/vendor_extra) detected; skipping GPU auto-detection");
+
+        // The image always has this directory, so other hosts get here too.
+        string gralloc = settings.getSetting("ro.hardware.gralloc");
+        if (gralloc.starts_with("minigbm")) startGralloc(gralloc);
+
         base::SetProperty("waydroid.init.done", "1");
         return 0;
     }
@@ -135,15 +154,7 @@ int main(int argc, char **argv) {
         Log::info("Using software rendering");
         settings.updateSetting("ro.surface_flinger.supports_background_blur", "0");
     } else {
-        stopService("vendor.gralloc-2-0");
-
-        if (grallocImpl == "minigbm") {
-            startService("vendor.graphics.allocator-4-0");
-        } else if (grallocImpl.starts_with("minigbm_")) {
-            startService("vendor.graphics.allocator-4-0-" + grallocImpl.substr(8));
-        } else {
-            startService("vendor.graphics.allocator-4-0-" + grallocImpl);
-        }
+        startGralloc(grallocImpl);
     }
 
     // Start hwcomposer
